@@ -1,0 +1,28 @@
+:root {
+  color-scheme: dark;
+  font: 16px/1.5 system-ui, sans-serif;
+  background: #111827;
+  color: #f3f4f6;
+}
+
+* { box-sizing: border-box; }
+
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+
+main { width: min(1100px, 100%); margin: 0 auto; padding: 1.5rem; }
+
+h1 { margin: 0; font-size: 1.5rem; }
+
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+
+#status { color: #9ca3af; }
+
+canvas {
+  display: block;
+  width: 100%;
+  height: min(70vh, 650px);
+  min-height: 320px;
+  border: 1px solid #374151;
+  border-radius: 0.5rem;
+  background: #1f2937;
+}
