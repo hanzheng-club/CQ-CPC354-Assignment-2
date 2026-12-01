@@ -1,13 +1,26 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8" />
     <title>Role 3 Sandbox — WebGL 2.0 Renderer Test</title>
     <style>
-        html, body { margin: 0; height: 100%; overflow: hidden; background: #1c1f29; }
-        canvas { width: 100vw; height: 100vh; display: block; }
+        html,
+        body {
+            margin: 0;
+            height: 100%;
+            overflow: hidden;
+            background: #1c1f29;
+        }
+
+        canvas {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+        }
     </style>
 </head>
+
 <body>
     <canvas id="gl-canvas"></canvas>
 
@@ -21,14 +34,14 @@
         function buildUnitCube() {
             const positions = [], normals = [], uvs = [];
             const faces = [
-                { n: [ 0,  0,  1], v: [[-0.5,-0.5, 0.5], [ 0.5,-0.5, 0.5], [ 0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]] }, // Front
-                { n: [ 0,  0, -1], v: [[ 0.5,-0.5,-0.5], [-0.5,-0.5,-0.5], [-0.5, 0.5,-0.5], [ 0.5, 0.5,-0.5]] }, // Back
-                { n: [ 0,  1,  0], v: [[-0.5, 0.5, 0.5], [ 0.5, 0.5, 0.5], [ 0.5, 0.5,-0.5], [-0.5, 0.5,-0.5]] }, // Top
-                { n: [ 0, -1,  0], v: [[-0.5,-0.5,-0.5], [ 0.5,-0.5,-0.5], [ 0.5,-0.5, 0.5], [-0.5,-0.5, 0.5]] }, // Bottom
-                { n: [ 1,  0,  0], v: [[ 0.5,-0.5, 0.5], [ 0.5,-0.5,-0.5], [ 0.5, 0.5,-0.5], [ 0.5, 0.5, 0.5]] }, // Right
-                { n: [-1,  0,  0], v: [[-0.5,-0.5,-0.5], [-0.5,-0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5,-0.5]] }  // Left
+                { n: [0, 0, 1], v: [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]] }, // Front
+                { n: [0, 0, -1], v: [[0.5, -0.5, -0.5], [-0.5, -0.5, -0.5], [-0.5, 0.5, -0.5], [0.5, 0.5, -0.5]] }, // Back
+                { n: [0, 1, 0], v: [[-0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5]] }, // Top
+                { n: [0, -1, 0], v: [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, -0.5, 0.5], [-0.5, -0.5, 0.5]] }, // Bottom
+                { n: [1, 0, 0], v: [[0.5, -0.5, 0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [0.5, 0.5, 0.5]] }, // Right
+                { n: [-1, 0, 0], v: [[-0.5, -0.5, -0.5], [-0.5, -0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5, -0.5]] }  // Left
             ];
-            const quadUV = [[0,0], [1,0], [1,1], [0,1]];
+            const quadUV = [[0, 0], [1, 0], [1, 1], [0, 1]];
             const idx = [0, 1, 2, 0, 2, 3];
 
             for (const f of faces) {
@@ -49,16 +62,16 @@
         function buildFloorQuad() {
             return {
                 positions: new Float32Array([
-                    -5, 0,  5,   5, 0,  5,   5, 0, -5,
-                    -5, 0,  5,   5, 0, -5,  -5, 0, -5
+                    -5, 0, 5, 5, 0, 5, 5, 0, -5,
+                    -5, 0, 5, 5, 0, -5, -5, 0, -5
                 ]),
                 normals: new Float32Array([
-                    0, 1, 0,   0, 1, 0,   0, 1, 0,
-                    0, 1, 0,   0, 1, 0,   0, 1, 0
+                    0, 1, 0, 0, 1, 0, 0, 1, 0,
+                    0, 1, 0, 0, 1, 0, 0, 1, 0
                 ]),
                 uvs: new Float32Array([
-                    0, 0,   1, 0,   1, 1,
-                    0, 0,   1, 1,   0, 1
+                    0, 0, 1, 0, 1, 1,
+                    0, 0, 1, 1, 0, 1
                 ])
             };
         }
@@ -100,11 +113,41 @@
                     shininess: 32.0
                 });
 
-                // 3. Non-uniformly scaled solid link (tests uNormalMatrix + Blinn-Phong specular)
+                // 3. Non-uniformly scaled solid link
                 const armModel = mult(translate(1.2, 1.1, 0), scale(0.45, 2.2, 0.45));
                 renderer.drawMesh('cube', flatten(armModel), {
                     color: [0.92, 0.52, 0.12, 1.0],
                     shininess: 64.0
+                });
+
+                // 4. Test Bézier control polygon (orange) & sampled curve (cyan)
+                const P0 = [-1.5, 1.4, 0.0];
+                const P1 = [-0.7, 2.8, 1.0];
+                const P2 = [1.1, 2.8, -1.0];
+                const P3 = [2.2, 1.4, 0.0];
+
+                renderer.drawOverlayLines([P0, P1, P2, P3], [1.0, 0.65, 0.15, 1.0], 'LINE_STRIP');
+
+                const curvePts = [];
+                for (let i = 0; i <= 32; i++) {
+                    const u = i / 32;
+                    const inv = 1 - u;
+                    const b0 = inv * inv * inv;
+                    const b1 = 3 * u * inv * inv;
+                    const b2 = 3 * u * u * inv;
+                    const b3 = u * u * u;
+                    curvePts.push(
+                        b0 * P0[0] + b1 * P1[0] + b2 * P2[0] + b3 * P3[0],
+                        b0 * P0[1] + b1 * P1[1] + b2 * P2[1] + b3 * P3[1],
+                        b0 * P0[2] + b1 * P1[2] + b2 * P2[2] + b3 * P3[2] // <-- fixed P1[2]
+                    );
+                }
+                renderer.drawOverlayLines(curvePts, [0.25, 0.90, 1.0, 1.0], 'LINE_STRIP');
+
+                // 5. Translucent target pad (drawn LAST after all opaque meshes)
+                const targetModel = mult(translate(2.2, 0.01, 0.0), scale(1.2, 0.02, 1.2));
+                renderer.drawTranslucentMesh('cube', flatten(targetModel), {
+                    color: [0.15, 0.90, 0.45, 0.42]
                 });
 
                 requestAnimationFrame(render);
@@ -115,4 +158,5 @@
         main().catch(console.error);
     </script>
 </body>
+
 </html>

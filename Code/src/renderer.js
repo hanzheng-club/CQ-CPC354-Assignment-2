@@ -1,9 +1,5 @@
 import { createFloorTexture, createCrateTexture } from './textures.js';
 
-/**
- * Computes the 3x3 normal matrix: transpose(inverse(upperLeft3x3(m)))
- * Expects m as a column-major 16-element Float32Array.
- */
 function computeNormalMatrix3(m) {
     const a00 = m[0], a01 = m[4], a02 = m[8];
     const a10 = m[1], a11 = m[5], a12 = m[9];
@@ -27,7 +23,6 @@ function computeNormalMatrix3(m) {
     }
     const invDet = 1.0 / det;
 
-    // Column-major 3x3 layout for gl.uniformMatrix3fv
     return new Float32Array([
         c00 * invDet, c10 * invDet, c20 * invDet,
         c01 * invDet, c11 * invDet, c21 * invDet,
@@ -51,10 +46,22 @@ export class Renderer {
             throw new Error('WebGL 2.0 is not supported by this browser.');
         }
 
+        // Main Blinn-Phong program
         this.program = null;
         this.uniforms = {};
+
+        // Unlit overlay program (Bézier curve & control polygon)
+        this.overlayProgram = null;
+        this.overlayUniforms = {};
+        this.overlayVao = null;
+        this.overlayVbo = null;
+
         this.meshes = new Map();
         this.textures = new Map();
+
+        // Cached camera matrices per frame for overlay pass
+        this._viewMatrix = null;
+        this._projMatrix = null;
 
         // Blinn-Phong lighting constants (record these for Report Section 4)
         this.lightPos = [4.0, 9.0, 6.0];
@@ -66,29 +73,48 @@ export class Renderer {
     async init() {
         const gl = this.gl;
 
-        // 1. Load & compile GLSL ES 3.00 shaders
-        const [vertSrc, fragSrc] = await Promise.all([
+        // 1. Load & compile both GLSL ES 3.00 shader programs
+        const [mainVert, mainFrag, overVert, overFrag] = await Promise.all([
             fetch('./shaders/main.vert.glsl').then(r => r.text()),
-            fetch('./shaders/main.frag.glsl').then(r => r.text())
+            fetch('./shaders/main.frag.glsl').then(r => r.text()),
+            fetch('./shaders/overlay.vert.glsl').then(r => r.text()),
+            fetch('./shaders/overlay.frag.glsl').then(r => r.text())
         ]);
-        this.program = this._createProgram(vertSrc, fragSrc);
+
+        this.program = this._createProgram(mainVert, mainFrag);
+        this.overlayProgram = this._createProgram(overVert, overFrag);
 
         // 2. Cache uniform locations
-        const names = [
+        const mainNames = [
             'uModelMatrix', 'uViewMatrix', 'uProjMatrix', 'uNormalMatrix',
             'uLightPos', 'uCameraPos',
             'uAmbientStrength', 'uDiffuseStrength', 'uSpecularStrength', 'uShininess',
             'uColor', 'uUseTexture', 'uTexture', 'uUvScale'
         ];
-        for (const name of names) {
+        for (const name of mainNames) {
             this.uniforms[name] = gl.getUniformLocation(this.program, name);
         }
 
-        // 3. Create procedural textures
+        this.overlayUniforms = {
+            uViewMatrix: gl.getUniformLocation(this.overlayProgram, 'uViewMatrix'),
+            uProjMatrix: gl.getUniformLocation(this.overlayProgram, 'uProjMatrix'),
+            uColor: gl.getUniformLocation(this.overlayProgram, 'uColor')
+        };
+
+        // 3. Dynamic VAO/VBO for Bézier & control polygon lines
+        this.overlayVao = gl.createVertexArray();
+        this.overlayVbo = gl.createBuffer();
+        gl.bindVertexArray(this.overlayVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.overlayVbo);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+        gl.bindVertexArray(null);
+
+        // 4. Create procedural textures
         this.textures.set('floor', createFloorTexture(gl));
         this.textures.set('crate', createCrateTexture(gl));
 
-        // 4. Configure WebGL 2.0 pipeline state
+        // 5. Configure WebGL 2.0 pipeline state
         gl.enable(gl.DEPTH_TEST);
         gl.enable(gl.CULL_FACE);
         gl.cullFace(gl.BACK);
@@ -107,9 +133,9 @@ export class Renderer {
         const vao = gl.createVertexArray();
         gl.bindVertexArray(vao);
 
-        this._bindAttrib(posArr, 0, 3);  // layout(location = 0) aPosition
-        this._bindAttrib(normArr, 1, 3); // layout(location = 1) aNormal
-        this._bindAttrib(uvArr, 2, 2);   // layout(location = 2) aTexCoord
+        this._bindAttrib(posArr, 0, 3);
+        this._bindAttrib(normArr, 1, 3);
+        this._bindAttrib(uvArr, 2, 2);
 
         gl.bindVertexArray(null);
         this.meshes.set(name, { vao, vertexCount: posArr.length / 3 });
@@ -126,11 +152,11 @@ export class Renderer {
         this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     }
 
-    /**
-     * viewMatrix & projMatrix must be column-major Float32Array(16) (use flatten() with MVnew.js).
-     */
     beginFrame(viewMatrix, projMatrix, cameraPos) {
         const gl = this.gl;
+        this._viewMatrix = viewMatrix;
+        this._projMatrix = projMatrix;
+
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.useProgram(this.program);
 
@@ -144,9 +170,6 @@ export class Renderer {
         gl.uniform1f(this.uniforms.uSpecularStrength, this.specularStrength);
     }
 
-    /**
-     * modelMatrix must be a column-major Float32Array(16).
-     */
     drawMesh(meshName, modelMatrix, {
         color = [1.0, 1.0, 1.0, 1.0],
         textureName = null,
@@ -156,6 +179,8 @@ export class Renderer {
         const gl = this.gl;
         const mesh = this.meshes.get(meshName);
         if (!mesh) return;
+
+        gl.useProgram(this.program);
 
         const normalMat = computeNormalMatrix3(modelMatrix);
         gl.uniformMatrix4fv(this.uniforms.uModelMatrix, false, modelMatrix);
@@ -176,6 +201,49 @@ export class Renderer {
 
         gl.bindVertexArray(mesh.vao);
         gl.drawArrays(gl.TRIANGLES, 0, mesh.vertexCount);
+        gl.bindVertexArray(null);
+    }
+
+    /**
+     * Optional Extension: Draws a translucent mesh (e.g. target zone) using alpha blending.
+     * MUST be called AFTER all opaque meshes are drawn.
+     */
+    drawTranslucentMesh(meshName, modelMatrix, {
+        color = [0.15, 0.90, 0.45, 0.40],
+        shininess = 32.0
+    } = {}) {
+        const gl = this.gl;
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false); // Prevent translucent pad from occluding objects behind it
+
+        this.drawMesh(meshName, modelMatrix, { color, shininess });
+
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+    }
+
+    /**
+     * Draws unlit 3D lines for Role 2's cubic Bézier curve and control polygon overlay.
+     */
+    drawOverlayLines(points, color = [0.2, 0.9, 1.0, 1.0], mode = 'LINE_STRIP') {
+        const gl = this.gl;
+        const flat = toFloat32(points);
+        const vertexCount = flat.length / 3;
+        if (vertexCount < 2 || !this._viewMatrix || !this._projMatrix) return;
+
+        gl.useProgram(this.overlayProgram);
+        gl.uniformMatrix4fv(this.overlayUniforms.uViewMatrix, false, this._viewMatrix);
+        gl.uniformMatrix4fv(this.overlayUniforms.uProjMatrix, false, this._projMatrix);
+        gl.uniform4fv(this.overlayUniforms.uColor, color);
+
+        gl.bindVertexArray(this.overlayVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.overlayVbo);
+        gl.bufferData(gl.ARRAY_BUFFER, flat, gl.DYNAMIC_DRAW);
+
+        const glMode = mode === 'LINES' ? gl.LINES : gl.LINE_STRIP;
+        gl.drawArrays(glMode, 0, vertexCount);
+
         gl.bindVertexArray(null);
     }
 
