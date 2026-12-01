@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>Role 3 Sandbox — WebGL 2.0 Renderer Test</title>
+    <style>
+        html,
+        body {
+            margin: 0;
+            height: 100%;
+            overflow: hidden;
+            background: #1c1f29;
+        }
+
+        canvas {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+        }
+    </style>
+</head>
+
+<body>
+    <canvas id="gl-canvas"></canvas>
+
+    <!-- Classic textbook math helper from 8E Code/Common/ -->
+    <script src="Common/MVnew.js"></script>
+
+    <script type="module">
+        import { Renderer } from './src/renderer.js';
+
+        // Helper: builds a unit cube (-0.5..0.5) with strict CCW winding
+        function buildUnitCube() {
+            const positions = [], normals = [], uvs = [];
+            const faces = [
+                { n: [0, 0, 1], v: [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]] }, // Front
+                { n: [0, 0, -1], v: [[0.5, -0.5, -0.5], [-0.5, -0.5, -0.5], [-0.5, 0.5, -0.5], [0.5, 0.5, -0.5]] }, // Back
+                { n: [0, 1, 0], v: [[-0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5]] }, // Top
+                { n: [0, -1, 0], v: [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, -0.5, 0.5], [-0.5, -0.5, 0.5]] }, // Bottom
+                { n: [1, 0, 0], v: [[0.5, -0.5, 0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [0.5, 0.5, 0.5]] }, // Right
+                { n: [-1, 0, 0], v: [[-0.5, -0.5, -0.5], [-0.5, -0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5, -0.5]] }  // Left
+            ];
+            const quadUV = [[0, 0], [1, 0], [1, 1], [0, 1]];
+            const idx = [0, 1, 2, 0, 2, 3];
+
+            for (const f of faces) {
+                for (const i of idx) {
+                    positions.push(...f.v[i]);
+                    normals.push(...f.n);
+                    uvs.push(...quadUV[i]);
+                }
+            }
+            return {
+                positions: new Float32Array(positions),
+                normals: new Float32Array(normals),
+                uvs: new Float32Array(uvs)
+            };
+        }
+
+        // Helper: 10x10 floor quad at y = 0 with +Y normal (CCW)
+        function buildFloorQuad() {
+            return {
+                positions: new Float32Array([
+                    -5, 0, 5, 5, 0, 5, 5, 0, -5,
+                    -5, 0, 5, 5, 0, -5, -5, 0, -5
+                ]),
+                normals: new Float32Array([
+                    0, 1, 0, 0, 1, 0, 0, 1, 0,
+                    0, 1, 0, 0, 1, 0, 0, 1, 0
+                ]),
+                uvs: new Float32Array([
+                    0, 0, 1, 0, 1, 1,
+                    0, 0, 1, 1, 0, 1
+                ])
+            };
+        }
+
+        function buildRockMesh(latBands = 24, lonBands = 32) {
+            const positions = [], normals = [], uvs = [];
+            const grid = [];
+            const normGrid = [];
+
+            for (let lat = 0; lat <= latBands; lat++) {
+                grid[lat] = [];
+                normGrid[lat] = [];
+                for (let lon = 0; lon <= lonBands; lon++) {
+                    const theta = (lat / latBands) * Math.PI;
+                    const phi = ((lon % lonBands) / lonBands) * Math.PI * 2;
+                    const nx = Math.sin(theta) * Math.cos(phi);
+                    const ny = Math.cos(theta);
+                    const nz = Math.sin(theta) * Math.sin(phi);
+
+                    const bump =
+                        0.06 * Math.sin(nx * 3.5 + ny * 2.8) +
+                        0.04 * Math.cos(ny * 4.5 - nz * 3.9) +
+                        0.03 * Math.sin(nz * 5.2 + nx * 2.4);
+                    const r = 0.50 + bump;
+
+                    grid[lat][lon] = {
+                        pos: [nx * r, ny * r * 0.85, nz * r],
+                        uv: [lon / lonBands, lat / latBands]
+                    };
+                    if (lon < lonBands) normGrid[lat][lon] = [0, 0, 0];
+                }
+            }
+
+            const normIdx = (lat, lon) => (lat === 0 || lat === latBands) ? 0 : (lon % lonBands);
+
+            // 1. Accumulate area-weighted face normals onto shared vertices (smooth shading)
+            function addFaceNormal(la, loA, lb, loB, lc, loC) {
+                const a = grid[la][loA].pos;
+                const b = grid[lb][loB].pos;
+                const c = grid[lc][loC].pos;
+                const e1x = b[0] - a[0], e1y = b[1] - a[1], e1z = b[2] - a[2];
+                const e2x = c[0] - a[0], e2y = c[1] - a[1], e2z = c[2] - a[2];
+                const nx = e1y * e2z - e1z * e2y;
+                const ny = e1z * e2x - e1x * e2z;
+                const nz = e1x * e2y - e1y * e2x;
+
+                for (const [lt, ln] of [[la, loA], [lb, loB], [lc, loC]]) {
+                    const n = normGrid[lt][normIdx(lt, ln)];
+                    n[0] += nx; n[1] += ny; n[2] += nz;
+                }
+            }
+
+            for (let lat = 0; lat < latBands; lat++) {
+                for (let lon = 0; lon < lonBands; lon++) {
+                    addFaceNormal(lat, lon, lat, lon + 1, lat + 1, lon);
+                    addFaceNormal(lat, lon + 1, lat + 1, lon + 1, lat + 1, lon);
+                }
+            }
+
+            // 2. Normalize all shared vertex normals
+            for (let lat = 0; lat <= latBands; lat++) {
+                for (let lon = 0; lon < lonBands; lon++) {
+                    const n = normGrid[lat][lon];
+                    const len = Math.hypot(n[0], n[1], n[2]);
+                    if (len > 1e-6) {
+                        n[0] /= len; n[1] /= len; n[2] /= len;
+                    } else {
+                        n[0] = 0; n[1] = lat === 0 ? 1 : -1; n[2] = 0;
+                    }
+                }
+            }
+
+            // 3. Emit triangles using smooth per-vertex normals
+            function emitTri(la, loA, lb, loB, lc, loC) {
+                for (const [lt, ln] of [[la, loA], [lb, loB], [lc, loC]]) {
+                    const v = grid[lt][ln];
+                    const n = normGrid[lt][normIdx(lt, ln)];
+                    positions.push(...v.pos);
+                    normals.push(...n);
+                    uvs.push(...v.uv);
+                }
+            }
+
+            for (let lat = 0; lat < latBands; lat++) {
+                for (let lon = 0; lon < lonBands; lon++) {
+                    emitTri(lat, lon, lat, lon + 1, lat + 1, lon);
+                    emitTri(lat, lon + 1, lat + 1, lon + 1, lat + 1, lon);
+                }
+            }
+
+            return {
+                positions: new Float32Array(positions),
+                normals: new Float32Array(normals),
+                uvs: new Float32Array(uvs)
+            };
+        }
+
+        async function main() {
+            const canvas = document.getElementById('gl-canvas');
+            const renderer = new Renderer(canvas);
+            await renderer.init();
+
+            renderer.registerMesh('cube', buildUnitCube());
+            renderer.registerMesh('floor', buildFloorQuad());
+            renderer.registerMesh('rock', buildRockMesh());
+
+            window.addEventListener('resize', () => {
+                renderer.resize(canvas.clientWidth, canvas.clientHeight);
+            });
+
+            function render(now) {
+                const t = now * 0.001;
+                const aspect = canvas.width / canvas.height;
+                const proj = flatten(perspective(45, aspect, 0.1, 100.0));
+
+                // Slowly orbiting camera to verify all 6 cube faces + grazing floor mipmaps
+                const eye = vec3(Math.cos(t * 0.4) * 7.5, 4.2, Math.sin(t * 0.4) * 7.5);
+                const view = flatten(lookAt(eye, vec3(0, 0.8, 0), vec3(0, 1, 0)));
+
+                renderer.beginFrame(view, proj, [eye[0], eye[1], eye[2]]);
+
+                // 1. Damp road floor (Color + Gloss map)
+                renderer.drawMesh('floor', flatten(mat4()), {
+                    textureName: 'floor',
+                    glossName: 'floorGloss',
+                    uvScale: 4.0,
+                    shininess: 32.0
+                });
+
+                // 2. Rotating 3D boulder
+                const rockModel = mult(translate(-1.5, 0.42, 0), mult(rotateY(t * 35), scale(0.95, 0.95, 0.95)));
+                renderer.drawMesh('rock', flatten(rockModel), {
+                    textureName: 'rock',
+                    shininess: 14.0
+                });
+
+                // 3. Non-uniformly scaled solid link
+                const armModel = mult(translate(1.2, 1.1, 0), scale(0.45, 2.2, 0.45));
+                renderer.drawMesh('cube', flatten(armModel), {
+                    color: [0.92, 0.52, 0.12, 1.0],
+                    shininess: 64.0
+                });
+
+                // 4. Test Bézier control polygon (orange) & sampled curve (cyan)
+                const P0 = [-1.5, 1.4, 0.0];
+                const P1 = [-0.7, 2.8, 1.0];
+                const P2 = [1.1, 2.8, -1.0];
+                const P3 = [2.2, 1.4, 0.0];
+
+                renderer.drawOverlayLines([P0, P1, P2, P3], [1.0, 0.65, 0.15, 1.0], 'LINE_STRIP');
+
+                const curvePts = [];
+                for (let i = 0; i <= 32; i++) {
+                    const u = i / 32;
+                    const inv = 1 - u;
+                    const b0 = inv * inv * inv;
+                    const b1 = 3 * u * inv * inv;
+                    const b2 = 3 * u * u * inv;
+                    const b3 = u * u * u;
+                    curvePts.push(
+                        b0 * P0[0] + b1 * P1[0] + b2 * P2[0] + b3 * P3[0],
+                        b0 * P0[1] + b1 * P1[1] + b2 * P2[1] + b3 * P3[1],
+                        b0 * P0[2] + b1 * P1[2] + b2 * P2[2] + b3 * P3[2] // <-- fixed P1[2]
+                    );
+                }
+                renderer.drawOverlayLines(curvePts, [0.25, 0.90, 1.0, 1.0], 'LINE_STRIP');
+
+                // 5. Translucent target pad (drawn LAST after all opaque meshes)
+                const targetModel = mult(translate(2.2, 0.01, 0.0), scale(1.2, 0.02, 1.2));
+                renderer.drawTranslucentMesh('cube', flatten(targetModel), {
+                    color: [0.15, 0.90, 0.45, 0.42]
+                });
+
+                requestAnimationFrame(render);
+            }
+            requestAnimationFrame(render);
+        }
+
+        main().catch(console.error);
+    </script>
+</body>
+
+</html>
