@@ -1,4 +1,4 @@
-import { createFloorTexture, createCrateTexture } from './textures.js';
+import { loadImageTexture } from './textures.js';
 
 function computeNormalMatrix3(m) {
     const a00 = m[0], a01 = m[4], a02 = m[8];
@@ -73,35 +73,34 @@ export class Renderer {
     async init() {
         const gl = this.gl;
 
-        // 1. Load & compile both GLSL ES 3.00 shader programs
-        const [mainVert, mainFrag, overVert, overFrag] = await Promise.all([
-            fetch('./shaders/main.vert.glsl').then(r => r.text()),
-            fetch('./shaders/main.frag.glsl').then(r => r.text()),
-            fetch('./shaders/overlay.vert.glsl').then(r => r.text()),
-            fetch('./shaders/overlay.frag.glsl').then(r => r.text())
+        // 1. Load & compile main Blinn-Phong shader + unlit overlay shader
+        const [mainVert, mainFrag, overlayVert, overlayFrag] = await Promise.all([
+            this._loadText('./shaders/main.vert.glsl'),
+            this._loadText('./shaders/main.frag.glsl'),
+            this._loadText('./shaders/overlay.vert.glsl'),
+            this._loadText('./shaders/overlay.frag.glsl')
         ]);
 
         this.program = this._createProgram(mainVert, mainFrag);
-        this.overlayProgram = this._createProgram(overVert, overFrag);
+        this.overlayProgram = this._createProgram(overlayVert, overlayFrag);
 
         // 2. Cache uniform locations
         const mainNames = [
             'uModelMatrix', 'uViewMatrix', 'uProjMatrix', 'uNormalMatrix',
             'uLightPos', 'uCameraPos',
             'uAmbientStrength', 'uDiffuseStrength', 'uSpecularStrength', 'uShininess',
-            'uColor', 'uUseTexture', 'uTexture', 'uUvScale'
+            'uColor', 'uUseTexture', 'uTexture', 'uUseGlossMap', 'uGlossMap', 'uUvScale'
         ];
         for (const name of mainNames) {
             this.uniforms[name] = gl.getUniformLocation(this.program, name);
         }
 
-        this.overlayUniforms = {
-            uViewMatrix: gl.getUniformLocation(this.overlayProgram, 'uViewMatrix'),
-            uProjMatrix: gl.getUniformLocation(this.overlayProgram, 'uProjMatrix'),
-            uColor: gl.getUniformLocation(this.overlayProgram, 'uColor')
-        };
+        const overlayNames = ['uViewMatrix', 'uProjMatrix', 'uColor'];
+        for (const name of overlayNames) {
+            this.overlayUniforms[name] = gl.getUniformLocation(this.overlayProgram, name);
+        }
 
-        // 3. Dynamic VAO/VBO for Bézier & control polygon lines
+        // 3. Allocate reusable VAO + dynamic VBO for overlay lines (Bézier curve & control polygon)
         this.overlayVao = gl.createVertexArray();
         this.overlayVbo = gl.createBuffer();
         gl.bindVertexArray(this.overlayVao);
@@ -110,16 +109,21 @@ export class Renderer {
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
         gl.bindVertexArray(null);
 
-        // 4. Create procedural textures
-        this.textures.set('floor', createFloorTexture(gl));
-        this.textures.set('crate', createCrateTexture(gl));
+        // 4. Load image textures (change .jpg to .png if your files are PNG)
+        const [floorTex, floorGlossTex, rockTex] = await Promise.all([
+            loadImageTexture(gl, './textures/road_color.jpg', gl.REPEAT),
+            loadImageTexture(gl, './textures/road_gloss.jpg', gl.REPEAT),
+            loadImageTexture(gl, './textures/rock_color.jpg', gl.REPEAT)
+        ]);
+        this.textures.set('floor', floorTex);
+        this.textures.set('floorGloss', floorGlossTex);
+        this.textures.set('rock', rockTex);
 
-        // 5. Configure WebGL 2.0 pipeline state
+        // 5. Default WebGL state
+        gl.clearColor(0.24, 0.28, 0.33, 1.0); // Overcast outdoor slate
         gl.enable(gl.DEPTH_TEST);
         gl.enable(gl.CULL_FACE);
         gl.cullFace(gl.BACK);
-        gl.frontFace(gl.CCW);
-        gl.clearColor(0.11, 0.12, 0.16, 1.0);
 
         this.resize(this.canvas.clientWidth, this.canvas.clientHeight);
     }
@@ -173,6 +177,7 @@ export class Renderer {
     drawMesh(meshName, modelMatrix, {
         color = [1.0, 1.0, 1.0, 1.0],
         textureName = null,
+        glossName = null,
         uvScale = 1.0,
         shininess = 48.0
     } = {}) {
@@ -197,6 +202,16 @@ export class Renderer {
             gl.uniform1i(this.uniforms.uUseTexture, 1);
         } else {
             gl.uniform1i(this.uniforms.uUseTexture, 0);
+        }
+
+        const glossTex = glossName ? this.textures.get(glossName) : null;
+        if (glossTex) {
+            gl.activeTexture(gl.TEXTURE1);
+            gl.bindTexture(gl.TEXTURE_2D, glossTex);
+            gl.uniform1i(this.uniforms.uGlossMap, 1);
+            gl.uniform1i(this.uniforms.uUseGlossMap, 1);
+        } else {
+            gl.uniform1i(this.uniforms.uUseGlossMap, 0);
         }
 
         gl.bindVertexArray(mesh.vao);
@@ -254,6 +269,14 @@ export class Renderer {
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
         gl.enableVertexAttribArray(location);
         gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
+    }
+
+    async _loadText(url) {
+        const res = await fetch(url);
+        if (!res.ok) {
+            throw new Error(`Failed to load ${url} (HTTP ${res.status})`);
+        }
+        return res.text();
     }
 
     _compileShader(type, source) {

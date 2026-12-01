@@ -16,6 +16,8 @@ uniform float uShininess;
 uniform vec4 uColor;
 uniform bool uUseTexture;
 uniform sampler2D uTexture;
+uniform bool uUseGlossMap;
+uniform sampler2D uGlossMap;
 uniform float uUvScale;
 
 out vec4 fragColor;
@@ -24,13 +26,24 @@ void main() {
     vec3 N = normalize(vNormal);
     vec3 L = normalize(uLightPos - vWorldPos);
     vec3 V = normalize(uCameraPos - vWorldPos);
-    vec3 H = normalize(L + V); // Blinn-Phong halfway vector
+    vec3 H = normalize(L + V);
+
+    vec2 uv = vTexCoord * uUvScale;
 
     // Base albedo (textured or solid colour)
     vec4 baseColor = uColor;
     if (uUseTexture) {
-        vec4 texSample = texture(uTexture, vTexCoord * uUvScale);
+        vec4 texSample = texture(uTexture, uv);
         baseColor = vec4(texSample.rgb * uColor.rgb, texSample.a * uColor.a);
+    }
+
+    // Optional gloss map: brighter gloss = wetter & shinier
+    float specStrength = uSpecularStrength;
+    float shininess = uShininess;
+    if (uUseGlossMap) {
+        float gloss = texture(uGlossMap, uv).r;
+        specStrength = uSpecularStrength * (0.15 + 1.6 * gloss);
+        shininess = mix(8.0, 96.0, gloss * gloss);
     }
 
     // Blinn-Phong lighting terms
@@ -38,8 +51,8 @@ void main() {
     float diff = max(dot(N, L), 0.0);
     vec3 diffuse = uDiffuseStrength * diff * baseColor.rgb;
 
-    float spec = (diff > 0.0) ? pow(max(dot(N, H), 0.0), uShininess) : 0.0;
-    vec3 specular = uSpecularStrength * spec * vec3(1.0);
+    float spec = (diff > 0.0) ? pow(max(dot(N, H), 0.0), shininess) : 0.0;
+    vec3 specular = specStrength * spec * vec3(1.0);
 
     fragColor = vec4(ambient + diffuse + specular, baseColor.a);
 }
