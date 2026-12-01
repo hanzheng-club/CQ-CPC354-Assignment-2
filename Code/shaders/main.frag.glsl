@@ -20,6 +20,11 @@ uniform bool uUseGlossMap;
 uniform sampler2D uGlossMap;
 uniform float uUvScale;
 
+uniform bool uEnableFog;
+uniform vec3 uFogColor;
+uniform float uFogNear;
+uniform float uFogFar;
+
 out vec4 fragColor;
 
 void main() {
@@ -37,7 +42,7 @@ void main() {
         baseColor = vec4(texSample.rgb * uColor.rgb, texSample.a * uColor.a);
     }
 
-    // Optional gloss map: brighter gloss = wetter & shinier
+    // brighter gloss = wetter & shinier
     float specStrength = uSpecularStrength;
     float shininess = uShininess;
     if (uUseGlossMap) {
@@ -54,5 +59,14 @@ void main() {
     float spec = (diff > 0.0) ? pow(max(dot(N, H), 0.0), shininess) : 0.0;
     vec3 specular = specStrength * spec * vec3(1.0);
 
-    fragColor = vec4(ambient + diffuse + specular, baseColor.a);
+    vec3 litColor = ambient + diffuse + specular;
+
+    // Linear distance fog (blends distant fragments into sky colour)
+    if (uEnableFog) {
+        float dist = length(uCameraPos - vWorldPos);
+        float fogFactor = clamp((uFogFar - dist) / (uFogFar - uFogNear), 0.0, 1.0);
+        litColor = mix(uFogColor, litColor, fogFactor);
+    }
+
+    fragColor = vec4(litColor, baseColor.a);
 }

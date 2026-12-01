@@ -63,7 +63,7 @@ export class Renderer {
         this._viewMatrix = null;
         this._projMatrix = null;
 
-        // Blinn-Phong lighting constants (record these for Report Section 4)
+        // Blinn-Phong lighting constants
         this.lightPos = [4.0, 9.0, 6.0];
         this.ambientStrength = 0.25;
         this.diffuseStrength = 0.75;
@@ -89,7 +89,8 @@ export class Renderer {
             'uModelMatrix', 'uViewMatrix', 'uProjMatrix', 'uNormalMatrix',
             'uLightPos', 'uCameraPos',
             'uAmbientStrength', 'uDiffuseStrength', 'uSpecularStrength', 'uShininess',
-            'uColor', 'uUseTexture', 'uTexture', 'uUseGlossMap', 'uGlossMap', 'uUvScale'
+            'uColor', 'uUseTexture', 'uTexture', 'uUseGlossMap', 'uGlossMap', 'uUvScale',
+            'uEnableFog', 'uFogColor', 'uFogNear', 'uFogFar'
         ];
         for (const name of mainNames) {
             this.uniforms[name] = gl.getUniformLocation(this.program, name);
@@ -109,7 +110,7 @@ export class Renderer {
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
         gl.bindVertexArray(null);
 
-        // 4. Load image textures (change .jpg to .png if your files are PNG)
+        // 4. Load image textures 
         const [floorTex, floorGlossTex, rockTex] = await Promise.all([
             loadImageTexture(gl, './textures/road_color.jpg', gl.REPEAT),
             loadImageTexture(gl, './textures/road_gloss.jpg', gl.REPEAT),
@@ -124,6 +125,13 @@ export class Renderer {
         gl.enable(gl.DEPTH_TEST);
         gl.enable(gl.CULL_FACE);
         gl.cullFace(gl.BACK);
+
+        this.setFog({
+            enabled: true,
+            color: [0.24, 0.28, 0.33],
+            near: 6.0,
+            far: 15.0
+        });
 
         this.resize(this.canvas.clientWidth, this.canvas.clientHeight);
     }
@@ -143,6 +151,15 @@ export class Renderer {
 
         gl.bindVertexArray(null);
         this.meshes.set(name, { vao, vertexCount: posArr.length / 3 });
+    }
+
+    setFog({ enabled = true, color = [0.24, 0.28, 0.33], near = 8.0, far = 20.0 } = {}) {
+        const gl = this.gl;
+        gl.useProgram(this.program);
+        gl.uniform1i(this.uniforms.uEnableFog, enabled ? 1 : 0);
+        gl.uniform3fv(this.uniforms.uFogColor, color);
+        gl.uniform1f(this.uniforms.uFogNear, near);
+        gl.uniform1f(this.uniforms.uFogFar, far);
     }
 
     resize(width, height) {
@@ -220,7 +237,7 @@ export class Renderer {
     }
 
     /**
-     * Optional Extension: Draws a translucent mesh (e.g. target zone) using alpha blending.
+     * Draws a translucent mesh using alpha blending.
      * MUST be called AFTER all opaque meshes are drawn.
      */
     drawTranslucentMesh(meshName, modelMatrix, {
@@ -239,7 +256,7 @@ export class Renderer {
     }
 
     /**
-     * Draws unlit 3D lines for Role 2's cubic Bézier curve and control polygon overlay.
+     * Draws unlit 3D lines for cubic Bézier curve and control polygon overlay.
      */
     drawOverlayLines(points, color = [0.2, 0.9, 1.0, 1.0], mode = 'LINE_STRIP') {
         const gl = this.gl;

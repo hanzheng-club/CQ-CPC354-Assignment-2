@@ -1,5 +1,5 @@
 /**
- * Loads an image file (.jpg / .png) into a WebGL 2.0 2D texture with mipmaps.
+ * Loads an image file into a WebGL 2.0 2D texture with mipmaps.
  */
 export function loadImageTexture(gl, url, wrapMode = gl.REPEAT) {
     return new Promise((resolve, reject) => {
