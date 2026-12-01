@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <title>Role 3 Sandbox — WebGL 2.0 Renderer Test</title>
+    <style>
+        html, body { margin: 0; height: 100%; overflow: hidden; background: #1c1f29; }
+        canvas { width: 100vw; height: 100vh; display: block; }
+    </style>
+</head>
+<body>
+    <canvas id="gl-canvas"></canvas>
+
+    <!-- Classic textbook math helper from 8E Code/Common/ -->
+    <script src="Common/MVnew.js"></script>
+
+    <script type="module">
+        import { Renderer } from './src/renderer.js';
+
+        // Helper: builds a unit cube (-0.5..0.5) with strict CCW winding
+        function buildUnitCube() {
+            const positions = [], normals = [], uvs = [];
+            const faces = [
+                { n: [ 0,  0,  1], v: [[-0.5,-0.5, 0.5], [ 0.5,-0.5, 0.5], [ 0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]] }, // Front
+                { n: [ 0,  0, -1], v: [[ 0.5,-0.5,-0.5], [-0.5,-0.5,-0.5], [-0.5, 0.5,-0.5], [ 0.5, 0.5,-0.5]] }, // Back
+                { n: [ 0,  1,  0], v: [[-0.5, 0.5, 0.5], [ 0.5, 0.5, 0.5], [ 0.5, 0.5,-0.5], [-0.5, 0.5,-0.5]] }, // Top
+                { n: [ 0, -1,  0], v: [[-0.5,-0.5,-0.5], [ 0.5,-0.5,-0.5], [ 0.5,-0.5, 0.5], [-0.5,-0.5, 0.5]] }, // Bottom
+                { n: [ 1,  0,  0], v: [[ 0.5,-0.5, 0.5], [ 0.5,-0.5,-0.5], [ 0.5, 0.5,-0.5], [ 0.5, 0.5, 0.5]] }, // Right
+                { n: [-1,  0,  0], v: [[-0.5,-0.5,-0.5], [-0.5,-0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5,-0.5]] }  // Left
+            ];
+            const quadUV = [[0,0], [1,0], [1,1], [0,1]];
+            const idx = [0, 1, 2, 0, 2, 3];
+
+            for (const f of faces) {
+                for (const i of idx) {
+                    positions.push(...f.v[i]);
+                    normals.push(...f.n);
+                    uvs.push(...quadUV[i]);
+                }
+            }
+            return {
+                positions: new Float32Array(positions),
+                normals: new Float32Array(normals),
+                uvs: new Float32Array(uvs)
+            };
+        }
+
+        // Helper: 10x10 floor quad at y = 0 with +Y normal (CCW)
+        function buildFloorQuad() {
+            return {
+                positions: new Float32Array([
+                    -5, 0,  5,   5, 0,  5,   5, 0, -5,
+                    -5, 0,  5,   5, 0, -5,  -5, 0, -5
+                ]),
+                normals: new Float32Array([
+                    0, 1, 0,   0, 1, 0,   0, 1, 0,
+                    0, 1, 0,   0, 1, 0,   0, 1, 0
+                ]),
+                uvs: new Float32Array([
+                    0, 0,   1, 0,   1, 1,
+                    0, 0,   1, 1,   0, 1
+                ])
+            };
+        }
+
+        async function main() {
+            const canvas = document.getElementById('gl-canvas');
+            const renderer = new Renderer(canvas);
+            await renderer.init();
+
+            renderer.registerMesh('cube', buildUnitCube());
+            renderer.registerMesh('floor', buildFloorQuad());
+
+            window.addEventListener('resize', () => {
+                renderer.resize(canvas.clientWidth, canvas.clientHeight);
+            });
+
+            function render(now) {
+                const t = now * 0.001;
+                const aspect = canvas.width / canvas.height;
+                const proj = flatten(perspective(45, aspect, 0.1, 100.0));
+
+                // Slowly orbiting camera to verify all 6 cube faces + grazing floor mipmaps
+                const eye = vec3(Math.cos(t * 0.4) * 7.5, 4.2, Math.sin(t * 0.4) * 7.5);
+                const view = flatten(lookAt(eye, vec3(0, 0.8, 0), vec3(0, 1, 0)));
+
+                renderer.beginFrame(view, proj, [eye[0], eye[1], eye[2]]);
+
+                // 1. Tiled floor (REPEAT x 7 + LINEAR_MIPMAP_LINEAR)
+                renderer.drawMesh('floor', flatten(mat4()), {
+                    textureName: 'floor',
+                    uvScale: 7.0,
+                    shininess: 16.0
+                });
+
+                // 2. Rotating wooden crate
+                const crateModel = mult(translate(-1.5, 0.45, 0), mult(rotateY(t * 45), scale(0.9, 0.9, 0.9)));
+                renderer.drawMesh('cube', flatten(crateModel), {
+                    textureName: 'crate',
+                    shininess: 32.0
+                });
+
+                // 3. Non-uniformly scaled solid link (tests uNormalMatrix + Blinn-Phong specular)
+                const armModel = mult(translate(1.2, 1.1, 0), scale(0.45, 2.2, 0.45));
+                renderer.drawMesh('cube', flatten(armModel), {
+                    color: [0.92, 0.52, 0.12, 1.0],
+                    shininess: 64.0
+                });
+
+                requestAnimationFrame(render);
+            }
+            requestAnimationFrame(render);
+        }
+
+        main().catch(console.error);
+    </script>
+</body>
+</html>
