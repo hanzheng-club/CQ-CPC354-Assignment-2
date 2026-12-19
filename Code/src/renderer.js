@@ -30,6 +30,8 @@ function computeNormalMatrix3(m) {
     ]);
 }
 
+const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
 function toFloat32(data) {
     if (data instanceof Float32Array) return data;
     if (Array.isArray(data) && Array.isArray(data[0])) {
@@ -41,7 +43,7 @@ function toFloat32(data) {
 export class Renderer {
     constructor(canvas) {
         this.canvas = canvas;
-        this.gl = canvas.getContext('webgl2', { antialias: true });
+        this.gl = canvas.getContext('webgl2', { antialias: true, stencil: true }); // stencil: shadows
         if (!this.gl) {
             throw new Error('WebGL 2.0 is not supported by this browser.');
         }
@@ -96,7 +98,7 @@ export class Renderer {
             this.uniforms[name] = gl.getUniformLocation(this.program, name);
         }
 
-        const overlayNames = ['uViewMatrix', 'uProjMatrix', 'uColor'];
+        const overlayNames = ['uModelMatrix', 'uViewMatrix', 'uProjMatrix', 'uColor'];
         for (const name of overlayNames) {
             this.overlayUniforms[name] = gl.getUniformLocation(this.overlayProgram, name);
         }
@@ -111,17 +113,20 @@ export class Renderer {
         gl.bindVertexArray(null);
 
         // 4. Load image textures 
-        const [floorTex, floorGlossTex, rockTex] = await Promise.all([
+        const [floorTex, floorGlossTex, rockTex, rockGlossTex] = await Promise.all([
             loadImageTexture(gl, './textures/road_color.jpg', gl.REPEAT),
             loadImageTexture(gl, './textures/road_gloss.jpg', gl.REPEAT),
-            loadImageTexture(gl, './textures/rock_color.jpg', gl.REPEAT)
+            loadImageTexture(gl, './textures/rock_color.jpg', gl.REPEAT),
+            loadImageTexture(gl, './textures/rock_gloss.jpg', gl.REPEAT)
         ]);
         this.textures.set('floor', floorTex);
         this.textures.set('floorGloss', floorGlossTex);
         this.textures.set('rock', rockTex);
+        this.textures.set('rockGloss', rockGlossTex);
 
         // 5. Default WebGL state
-        gl.clearColor(0.24, 0.28, 0.33, 1.0); // Overcast outdoor slate
+        this.clearColor = [0.24, 0.28, 0.33, 1.0]; // Overcast outdoor slate
+        gl.clearColor(...this.clearColor);
         gl.enable(gl.DEPTH_TEST);
         gl.enable(gl.CULL_FACE);
         gl.cullFace(gl.BACK);
@@ -267,6 +272,7 @@ export class Renderer {
         gl.useProgram(this.overlayProgram);
         gl.uniformMatrix4fv(this.overlayUniforms.uViewMatrix, false, this._viewMatrix);
         gl.uniformMatrix4fv(this.overlayUniforms.uProjMatrix, false, this._projMatrix);
+        gl.uniformMatrix4fv(this.overlayUniforms.uModelMatrix, false, IDENTITY);
         gl.uniform4fv(this.overlayUniforms.uColor, color);
 
         gl.bindVertexArray(this.overlayVao);
@@ -277,6 +283,107 @@ export class Renderer {
         gl.drawArrays(glMode, 0, vertexCount);
 
         gl.bindVertexArray(null);
+    }
+
+    /**
+     * Planar shadows: draws meshes squashed onto the floor (the caller passes shadow · model) in a
+     * translucent dark colour. The stencil buffer lets each floor pixel darken only once, so
+     * overlapping parts do not make darker patches; polygon offset keeps them above the floor.
+     */
+    beginShadows() {
+        const gl = this.gl;
+        gl.useProgram(this.overlayProgram);
+        gl.uniformMatrix4fv(this.overlayUniforms.uViewMatrix, false, this._viewMatrix);
+        gl.uniformMatrix4fv(this.overlayUniforms.uProjMatrix, false, this._projMatrix);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+        gl.disable(gl.CULL_FACE); // projection flips some faces' winding
+        gl.enable(gl.POLYGON_OFFSET_FILL);
+        gl.polygonOffset(-1, -1);
+        gl.enable(gl.STENCIL_TEST);
+        gl.clear(gl.STENCIL_BUFFER_BIT);
+        gl.stencilFunc(gl.EQUAL, 0, 0xff);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+    }
+
+    drawShadow(meshName, modelMatrix, color = [0.02, 0.03, 0.05, 0.45]) {
+        const gl = this.gl;
+        const mesh = this.meshes.get(meshName);
+        if (!mesh) return;
+        gl.uniformMatrix4fv(this.overlayUniforms.uModelMatrix, false, modelMatrix);
+        gl.uniform4fv(this.overlayUniforms.uColor, color);
+        gl.bindVertexArray(mesh.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, mesh.vertexCount);
+        gl.bindVertexArray(null);
+    }
+
+    endShadows() {
+        const gl = this.gl;
+        gl.disable(gl.STENCIL_TEST);
+        gl.disable(gl.POLYGON_OFFSET_FILL);
+        gl.enable(gl.CULL_FACE);
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+    }
+
+    /**
+     * Colour-ID picking: draws the scene into an offscreen framebuffer where every mesh is a flat
+     * colour encoding its id (drawScene calls drawId), then reads the pixel under (x, y) with
+     * gl.readPixels. x, y are CSS pixels from the canvas top-left. Returns the id (0 = nothing).
+     */
+    pickAt(x, y, drawScene) {
+        const gl = this.gl;
+        const w = this.canvas.width, h = this.canvas.height;
+        if (!this._pick || this._pick.w !== w || this._pick.h !== h) this._createPickTarget(w, h);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this._pick.fbo);
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.useProgram(this.overlayProgram);
+        gl.uniformMatrix4fv(this.overlayUniforms.uViewMatrix, false, this._viewMatrix);
+        gl.uniformMatrix4fv(this.overlayUniforms.uProjMatrix, false, this._projMatrix);
+        drawScene();
+
+        const dpr = w / this.canvas.clientWidth;
+        const px = new Uint8Array(4);
+        gl.readPixels(Math.floor(x * dpr), Math.floor(h - y * dpr - 1), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.clearColor(...this.clearColor);
+        return px[0];
+    }
+
+    // Draws a mesh in flat colour (id, 0, 0) for the picking pass.
+    drawId(meshName, modelMatrix, id) {
+        const gl = this.gl;
+        const mesh = this.meshes.get(meshName);
+        if (!mesh) return;
+        gl.uniformMatrix4fv(this.overlayUniforms.uModelMatrix, false, modelMatrix);
+        gl.uniform4fv(this.overlayUniforms.uColor, [id / 255, 0, 0, 1]);
+        gl.bindVertexArray(mesh.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, mesh.vertexCount);
+        gl.bindVertexArray(null);
+    }
+
+    _createPickTarget(w, h) {
+        const gl = this.gl;
+        if (this._pick) {
+            gl.deleteFramebuffer(this._pick.fbo);
+            gl.deleteRenderbuffer(this._pick.color);
+            gl.deleteRenderbuffer(this._pick.depth);
+        }
+        const fbo = gl.createFramebuffer();
+        const color = gl.createRenderbuffer();
+        const depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, color);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+        gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, color);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        this._pick = { fbo, color, depth, w, h };
     }
 
     _bindAttrib(data, location, size) {

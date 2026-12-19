@@ -5,15 +5,35 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>CPC354 Robotic Arm Digital Twin</title>
     <link rel="stylesheet" href="src/style.css">
+    <!-- Angel & Shreiner MV.js (8th edition Common/): matrix and vector helpers as globals -->
+    <script src="Common/MVnew.js"></script>
     <script type="module" src="src/main.js"></script>
   </head>
   <body>
-    <main>
-      <header>
-        <h1>Robotic Arm Digital Twin</h1>
-        <p id="status" role="status">Starting WebGL 2.0…</p>
-      </header>
-      <canvas id="scene" aria-label="3D robotic arm scene"></canvas>
-    </main>
+    <aside id="panel">
+      <h1>Pick &amp; Place Digital Twin</h1>
+
+      <h2>Joints</h2>
+      <div id="joint-sliders"></div>
+
+      <h2>Pick &amp; place</h2>
+      <p class="hint">Selected object: <strong id="selected">–</strong> (click an object to select it)</p>
+      <div id="pick-sliders"></div>
+
+      <div class="buttons">
+        <button id="start">Start</button>
+        <button id="stop">Stop</button>
+        <button id="reset">Reset</button>
+      </div>
+      <label class="check"><input type="checkbox" id="overlay" checked> Bézier path overlay</label>
+      <label class="check"><input type="checkbox" id="fog" checked> Fog</label>
+      <label class="check"><input type="checkbox" id="shadows" checked> Shadows</label>
+
+      <pre id="status" role="status">Loading…</pre>
+
+      <h2>Keys</h2>
+      <ul id="keys"></ul>
+    </aside>
+    <canvas id="scene" aria-label="3D robotic arm scene"></canvas>
   </body>
 </html>
