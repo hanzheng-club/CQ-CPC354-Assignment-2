@@ -1,63 +1,61 @@
-# CPC354 Robotic Arm "Pick & Place" Digital Twin
+# CPC354 Robotic Arm Digital Twin
 
-WebGL 2.0 / GLSL ES 3.00 digital twin of a small robot arm: a hierarchical model with a two-finger
-gripper, manual control, and an automated pick-and-place cycle whose transport follows a cubic Bézier path.
+A WebGL 2.0 pick-and-place simulator with a hierarchical arm, a two-finger gripper and a time-based cubic Bézier transport path.
 
-## Run
+## Run locally
 
-Shaders and textures are loaded with `fetch`, so the page must be served over HTTP (it will not work from `file://`).
-From this `Code` directory:
+From this directory, start an HTTP server.
 
 ```sh
-python3 -m http.server 8000
+python -m http.server 8000
 ```
 
-Open <http://localhost:8000> in Chrome, Edge or Firefox.
+Open <http://localhost:8000> in a browser with WebGL 2.0 support. On systems where Python is named `python3`, use `python3` in the command. The page loads shaders and images over HTTP, so opening `index.html` directly will fail.
 
-## Controls
+## Use the simulator
 
 | Input | Action |
 |---|---|
-| Sliders | Base θ1, lower arm θ2, upper arm θ3, wrist θ4, wrist roll θ5, gripper opening; pick and place angle/distance |
-| `A`/`D`, `S`/`W`, `G`/`T`, `H`/`Y`, `Q`/`E` | Base, lower arm, upper arm, wrist, wrist roll (hold) |
-| `Z`/`X` | Close / open gripper |
-| `Space` | Start / stop (pause) the cycle |
-| `R` | Reset arm, objects and camera |
+| Joint sliders | Move the base, lower arm, upper arm, wrist, wrist roll and gripper |
+| `A/D`, `S/W`, `G/T`, `H/Y`, `Q/E` | Hold to move the corresponding joints |
+| `Z/X` | Close or open the gripper |
+| Mouse drag / wheel | Orbit / zoom |
+| Click an object | Select the rock or crate |
+| Pick and place sliders | Set the selected object's pick position and the target position |
+| Start / Stop or `Space` | Start, pause or resume the cycle |
+| Reset or `R` | Restore the arm, objects and camera |
 | `B` | Toggle the Bézier overlay |
-| Mouse drag / wheel | Orbit / zoom the camera |
-| Click an object | Select which object to pick (colour-ID picking) |
 
-Start runs: APPROACH → DESCEND → GRIP → LIFT → TRANSPORT (Bézier) → LOWER → RELEASE → RETRACT → RETURN.
-Joint and pick/place sliders are locked while a cycle is in progress; Reset aborts it.
-Manual moves that would push the arm into the floor are refused. Checkboxes toggle the Bézier overlay, fog and shadows.
+The panel also toggles fog and shadows. The cycle moves through approach, descend, grip, lift, transport, lower, release, retract and return. Joint and position sliders are locked during a cycle, including when paused. Manual joint moves that would put the arm below the floor are rejected.
 
-## Structure
+## Project files
 
-| File | Contents |
+| Path | Purpose |
 |---|---|
 | `index.html`, `src/style.css` | Control panel and canvas |
-| `src/main.js` | Scene state, render loop, wiring, object attach/detach |
-| `src/arm.js` | Hierarchy traversal with a matrix stack, joint limits, wrist roll, end effector, inverse kinematics, floor check |
-| `src/bezier.js` | Cubic Bézier evaluation and transport control points |
-| `src/sequence.js` | Time-based pick-and-place state machine |
-| `src/input.js` | Sliders, keyboard, mouse orbit/zoom/click |
-| `src/renderer.js`, `src/textures.js` | WebGL 2.0 renderer: Blinn–Phong, textures + mipmaps, blending, fog, planar shadows (stencil), overlay lines, colour-ID picking |
-| `src/geometry.js` | Unit cube, floor quad and rock meshes (CCW winding) |
-| `shaders/` | GLSL ES 3.00 shaders |
-| `tests/selfcheck.mjs` | Maths self-check |
+| `src/main.js` | Scene state, render loop and object attachment |
+| `src/arm.js` | Hierarchy, joint limits, end effector and inverse kinematics |
+| `src/bezier.js`, `src/sequence.js` | Transport curve and timed state machine |
+| `src/input.js` | Sliders, keyboard and camera controls |
+| `src/renderer.js`, `src/textures.js` | WebGL rendering, textures, picking, fog and planar shadows |
+| `src/geometry.js` | Cube, floor and rock meshes |
+| `shaders/`, `textures/` | GLSL ES 3.00 shaders and image maps |
+| `Common/MVnew.js` | Matrix and vector helpers |
+| `tests/selfcheck.mjs` | Browser-independent maths checks |
 
-## Self-check
+## Maths checks
+
+With Node.js 24 installed, run this from `Code`.
 
 ```sh
 node tests/selfcheck.mjs
 ```
 
-Checks that IK reaches 2000 random targets exactly with the gripper vertical, that the Bézier path starts
-and ends above the pick and place points, that a cycle takes the same time at 30 Hz and 144 Hz, that wrist
-roll squares the fingers with a box at any yaw, and that no gripping pose goes below the floor.
+The checks cover inverse kinematics, Bézier endpoints, cycle timing at two frame rates, wrist alignment and floor clearance. They do not exercise the GPU or browser controls.
 
-## External code and assets
+## Credits and limitations
 
-- `Common/MVnew.js`: Angel & Shreiner, *Interactive Computer Graphics*, 8th ed., sample code (`Common/`).
-- Renderer, shaders and textures: teammate JiaHong531 (PR #1). AI-assisted code: the app modules, picking, shadows and tests (to be declared in the report).
-- `textures/*.jpg`: source and licence to be recorded here and in the report.
+- `Common/MVnew.js` comes from Angel and Shreiner's *Interactive Computer Graphics*, 8th edition, sample code.
+- The renderer and shader work originated in the project’s shader contribution. See `docs/method-notes.md` in the repository for the recorded AI assistance and external code disclosures.
+- The source and licence of the images in `textures/` still need to be confirmed and recorded before submission.
+- Shadows project onto the floor only. The simulator uses a vertical gripper for automatic picking and placing.

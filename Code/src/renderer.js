@@ -30,7 +30,12 @@ function computeNormalMatrix3(m) {
     ]);
 }
 
-const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+const IDENTITY = new Float32Array([
+    1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, 1, 0,
+    0, 0, 0, 1,
+]);
 
 function toFloat32(data) {
     if (data instanceof Float32Array) return data;
